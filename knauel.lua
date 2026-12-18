@@ -28,6 +28,7 @@ local version = "version v 0.1.9"
 parser:flag("-v --version", version)
 parser:flag("-r --remove", "clean files and links if -l is set")
 parser:flag("-l --link", "links the created files to their paths")
+parser:flag("-f --force", "overwrite files with duplicate destination paths")
 local args     = parser:parse()
 
 local path  = args.config
@@ -39,14 +40,14 @@ end
 
 -- Check if file exists, if not fall back to default file
 if (f.file_exists(path)) == false then
-	 io.write("error: file " .. path .. " not found.\n")
-	 io.write("warrn: fall back to default file.\n")
+	 io.stderr:write("error: file " .. path .. " not found.\n")
+	 io.stderr:write("warning: fall back to default file.\n")
 
 	 path = os.getenv("HOME") .. "/.knauel/knauel.org"
-	 io.write(path.."\n")
+	 io.stderr:write(path.."\n")
 	 if (f.file_exists(path)) == false then
-			io.write("error: file " .. path .. " not found.\n")
-			os.exit()
+			io.stderr:write("error: file " .. path .. " not found.\n")
+			os.exit(1)
 	 end
 end
 
@@ -62,53 +63,67 @@ function execute_string_function(str)
 	 end
 end
 
-local code = k.parse_text_between_tags(file, "\n#%+begin_code\n", "\n#%+end_code\n")
-if code  ~= "" then
-	 --io.write(code)
-	 io.write("code block found! executing code\n")
-	 local fn = execute_string_function(code)
-	 io.write(fn())
+local code_blocks, code_err = k.parse_text_blocks(
+	 file, "\n#%+begin_code\n", "\n#%+end_code\n")
+if not code_blocks then
+	 io.stderr:write("error: " .. code_err .. "\n")
+	 os.exit(1)
+end
+for _, code in ipairs(code_blocks) do
+	 if code ~= "" then
+			--io.write(code)
+			io.write("code block found! executing code\n")
+			local fn = execute_string_function(code)
+			io.write(fn())
+	 end
 end
 
 local t, t_total = k.insert_tokens(file)
 
 if t_total == 0 then
-	 io.write("error: no valid tokens found \n")
-	 os.exit()
+	 io.stderr:write("error: no valid tokens found \n")
+	 os.exit(1)
 end
 
 if t_total % 2  ~= 0 then
-	 io.write("error: missing a closure token\n")
-	 os.exit()
+	 io.stderr:write("error: missing a closure token\n")
+	 os.exit(1)
 end
-local files = k.extract_data(t, t_total, file)
-
-function containsAnyDuplicate(table)
-    local n = #table
-
-    for i = 1, n - 1 do
-        for j = i + 1, n do
-            if table[i] == table[j] then
-                return true  -- Found a duplicate
-            end
-        end
-    end
-
-    return false  -- No duplicate found
+local files, extract_err = k.extract_data(t, t_total, file)
+if not files then
+	 io.stderr:write("error: " .. extract_err .. "\n")
+	 os.exit(1)
 end
 
-local filenames = {}
-for i = 1, t_total/2 do
-	 filenames[i] = f.filename(files[i][1])
+local seen = {}
+local duplicate
+for i = 1, #files do
+	 local destination = k.destination_path(files[i][1], path)
+	 if seen[destination] then
+			duplicate = destination
+	 else
+			seen[destination] = true
+	 end
 end
 
-if containsAnyDuplicate(filenames) then
-	 --h.print(filenames)
-	 print("warrning: there are duplicate filenames may produce unexpected side effects")
+if duplicate then
+	 if args.force == true then
+			io.stderr:write("warning: there are duplicate destination filenames; " ..
+				 "later blocks will overwrite earlier ones\n")
+	 else
+			io.stderr:write("error: duplicate destination filename: " ..
+				 duplicate .. "\n")
+			io.stderr:write("use --force to overwrite duplicate destination files\n")
+			os.exit(1)
+	 end
 end
 
+local ok
 if args.remove == true then
-	 k.clean_files(t_total, files, path, args)
+	 ok = k.clean_files(t_total, files, path, args)
 else
-	 k.write_files(t_total, files, path, args)
+	 ok = k.write_files(t_total, files, path, args)
+end
+if not ok then
+	 os.exit(1)
 end

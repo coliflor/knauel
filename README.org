@@ -16,10 +16,10 @@ You can run your own custom functions to alter the file before its parsed by cre
 
 *** Atrix Linux
 
-First install the dependencies:
+First install the dependencies (a C compiler such as gcc or clang,
+  make, pkg-config and the Lua 5.1 development library):
  #+begin_src
-pacman -S luarocks git
-luarocks install luastatic
+pacman -S base-devel pkgconf lua51 git
  #+end_src
 
 Clone this repo and cd into the directory:
@@ -32,6 +32,15 @@ Then run:
  #+begin_src
 make
 make install
+ #+end_src
+
+To build with a specific compiler use `make CC=clang` or `make CC=gcc`.
+The C launcher embeds the Lua sources at build time, so the resulting binary
+  does not need the Lua script files at runtime.
+
+To run the regression tests use:
+ #+begin_src
+make test
  #+end_src
 
 The make file provides a clean and uninstall command.
