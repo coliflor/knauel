@@ -1,67 +1,205 @@
-* Knauel
+#+title: Knauel
+#+author: beemo.ceniza@gmail.com
+#+license: MIT
 
-A Linux tool to cluster config files in a single file
-[[knauel][file:knauel.png]]
+[[file:knauel.jpg]]
 
-The purpose of this script is to write all your config files in a single
-  centralized file and the program will create the separated
-  files making it simpler to share your setups or configure several small files.
+* Overview
 
-  It utilizes the emacs org-mode tags \n#%+begin_src\n and \n#%+end_src\n .
-  Unlike org-mode this tags don't support parameters and being with a line break.
+Knauel is a Linux tool that stores multiple configuration files inside a single
+Org-style file. It extracts the code blocks from that file, writes them as
+separate files next to the configuration file, and optionally symlinks each
+generated file to its destination path.
 
-You can run your own custom functions to alter the file before its parsed by creating a code block \n#%+begin_code\n and \n#%+end_code\n and putting your lua function inside those tags, the code can alter the global variable "file" to the desired output. See the example code_execution.org
+Knauel also supports Lua code blocks that can transform the configuration file
+before its source blocks are parsed.
 
-** Install
+* Requirements
 
-*** Atrix Linux
+- A C compiler: =gcc= or =clang=
+- =make=
+- =pkg-config=
+- Lua development headers and library (Lua 5.1 is preferred; the launcher
+  includes a compatibility shim for newer Lua versions)
+- Git (only to clone the repository)
 
-First install the dependencies (a C compiler such as gcc or clang,
-  make, pkg-config and the Lua 5.1 development library):
- #+begin_src
+* Install
+
+** Arch Linux / Atrix Linux
+
+Install the dependencies:
+
+#+begin_example
 pacman -S base-devel pkgconf lua51 git
- #+end_src
+#+end_example
 
-Clone this repo and cd into the directory:
-#+begin_src
+Clone the repository and enter the directory:
+
+#+begin_example
 git clone <this repo>
 cd <this repo>
-#+end_src
+#+end_example
 
-Then run:
- #+begin_src
+Build and install:
+
+#+begin_example
 make
 make install
- #+end_src
+#+end_example
 
-To build with a specific compiler use `make CC=clang` or `make CC=gcc`.
-The C launcher embeds the Lua sources at build time, so the resulting binary
-  does not need the Lua script files at runtime.
+To build with a specific compiler:
 
-To run the regression tests use:
- #+begin_src
+#+begin_example
+make CC=gcc
+make CC=clang
+#+end_example
+
+The C launcher embeds the Lua implementation at build time, so the resulting
+binary does not need the Lua source files at runtime. It still links against
+the system Lua library.
+
+To run the regression tests:
+
+#+begin_example
 make test
- #+end_src
+#+end_example
 
-The make file provides a clean and uninstall command.
+Other Makefile targets:
 
-** Configure
-
-Knauel works by putting your config files inside an org-mode file that contains code blocks, those code blocks will represent each configuration file. Knauel will parse those code blocks to create individual files that then will be linked to the destination file. Code Blocks have to start with a /newline and end with /newline or else they will be ignored.
-
-opening code block:
-\n#+begin_src\n
-
-closing code block:
-	\n#+end_src\n
-
-	For the program to know where to link the specific config file you have to put the destination path inside the code block by using double brackets as opening token and double brackets as closing token.
-
-	For a better understanding of how it works check the sample file sample.org
+- ~make clean~ removes the build directory and binary.
+- ~make uninstall~ removes the installed binary.
+- ~PREFIX~ and ~BINDIR~ can be overridden when installing, and ~DESTDIR~ is
+  supported for staged installs.
 
 * Usage
 
-For how to use knauel simple run:
-#+begin_src
+Run knauel with the default configuration file:
+
+#+begin_example
 knauel
+#+end_example
+
+Or specify a configuration file:
+
+#+begin_example
+knauel -c /path/to/knauel.org
+#+end_example
+
+** Command-line options
+
+| Option                 | Description                                                              |
+|------------------------+--------------------------------------------------------------------------|
+| =-c=, =--config= PATH  | Path to the configuration file (default: =~/.knauel/knauel.org=)          |
+| =-l=, =--link=         | Create symlinks at destination paths pointing to generated files         |
+| =-r=, =--remove=       | Remove generated files; combine with =-l= to also remove symlinks        |
+| =-f=, =--force=        | Allow duplicate destination paths and overwrite earlier blocks           |
+| =-v=, =--version=      | Print the version and exit                                               |
+| =-h=, =--help=         | Show help and exit                                                       |
+
+If the configuration path given with =-c= does not exist, knauel prints a
+warning and falls back to =~/.knauel/knauel.org=. If that file does not exist
+either, knauel reports an error and exits with status =1=.
+
+* Configuration file format
+
+A configuration file contains source blocks for the files to generate and,
+optionally, Lua code blocks for preprocessing.
+
+** Source blocks
+
+Source blocks are delimited by these tags:
+
+#+begin_example
+
+#+begin_src
+[[destination/path]]
+file content
 #+end_src
+#+end_example
+
+The opening and closing tags must begin and end with a newline; a tag on the
+first line of the file is not recognized unless preceded by a newline.
+
+The first line inside a source block must contain the destination filename
+between double brackets, for example:
+
+#+begin_example
+[[~/.config/app/settings.conf]]
+#+end_example
+
+The filename must be followed by a newline. A block with a missing,
+unterminated, or empty filename is an error. Knauel reports the block number
+and line number and exits with status =1=; it never writes a placeholder file.
+
+The block content is written exactly as it appears between the filename line
+and the closing =#+end_src= tag (excluding the newline immediately before the
+closing tag).
+
+** Generated files and links
+
+For each source block, knauel writes a file next to the configuration file using
+the basename of the destination path. For example, with a configuration file at
+=~/.knauel/knauel.org= and a destination of =[[~/.sample]]=, the generated file
+is =~/.knauel/.sample=.
+
+With =-l= / =--link=, knauel creates a symlink at the destination path pointing
+to the generated file. In the example above, =~/.sample= becomes a symlink to
+=~/.knauel/.sample=.
+
+A leading =~/= in a destination path is expanded using =HOME=. Paths are
+handled directly without invoking a shell, so spaces and shell metacharacters
+such as =;= and =$(...)= are treated literally. Other shell expansions such as
+environment variables are not performed.
+
+If two blocks resolve to the same destination path, knauel reports an error and
+exits without writing files. Pass =-f= / =--force= to allow duplicates: a
+warning is printed and later blocks overwrite earlier ones.
+
+** Code blocks
+
+Lua preprocessing blocks use the tags =#+begin_code= and =#+end_code=:
+
+#+begin_example
+
+#+begin_code
+return function()
+file = string.gsub(file, "OLD_VALUE", "NEW_VALUE")
+return "transformed\n"
+end
+#+end_code
+#+end_example
+
+All code blocks are executed in order before source blocks are parsed. The
+block must return a function. That function is executed with the global Lua
+variable =file= set to the contents of the configuration file. Modifying =file=
+changes the content used for subsequent source block parsing. Any string
+returned by the function is written to stdout.
+
+Code blocks have full Lua access to the system. Only run configuration files
+you trust. Malformed code blocks or blocks missing their closing tag are
+reported as errors and cause a non-zero exit status.
+
+* Output, errors, and exit status
+
+- Progress messages such as =file created:=, =file deleted:=, and =link:= are
+  written to stdout.
+- Errors and warnings are written to stderr.
+- Invalid or missing configuration files, malformed source or code blocks,
+  duplicate destination paths without =--force=, and failed symlink or removal
+  operations cause knauel to exit with a non-zero status.
+- With =-r= / =--remove=, generated files are deleted. With both =-r= and =-l=,
+  symlinks at destination paths are removed as well.
+- If a symlink already exists or cannot be created, the error is reported to
+  stderr and the operation fails instead of printing a false success message.
+
+* Examples
+
+See the files in the =examples/= directory:
+
+- =examples/sample.org=: basic source blocks and linking
+- =examples/code_execution.org=: Lua preprocessing block
+- =examples/warrning.org=: duplicate destination warning example
+
+* License
+
+Knauel is distributed under the MIT License. See =LICENSE= for details.
